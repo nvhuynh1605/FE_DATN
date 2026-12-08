@@ -1,381 +1,187 @@
-import React, { useState, useEffect } from "react";
+import { useMemo } from "react";
+import { Button, Form, Input, InputNumber, Modal, Select, Table, notification } from "antd";
+import AdminToolbar from "./components/AdminToolbar";
+import confirmDelete from "./components/confirmDelete";
+import { actionColumn } from "./components/RowActions";
+import { TABLE_PAGINATION, clampColumn, dateColumn } from "./components/tableConfig";
+import StatusTag from "../../components/StatusTag/StatusTag";
+import useFetch from "../../hooks/useFetch";
+import useFormModal from "../../hooks/useFormModal";
+import useSearchList from "../../hooks/useSearchList";
 import {
-  Tag,
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  Select,
-  notification,
-} from "antd";
-import { CiEdit, CiTrash } from "react-icons/ci";
-import {
-  GetAllOrder,
-  updateOrder,
   createOrder,
   deleteOrder,
-  SearchOrder,
-} from "../../api/ApiOrder";
-import { GetAllProduct } from "../../api/ApiProduct";
+  getOrders,
+  searchOrders,
+  updateOrder,
+} from "../../api/orderApi";
+import { getProducts } from "../../api/productApi";
+import { getErrorMessage } from "../../api/client";
+import { ORDER_STATUS_TAGS, toSelectOptions } from "../../constants/status";
+import { formatVND } from "../../utils/format";
 
-const columns = (showEditModal, showDeleteConfirm) => [
-  {
-    title: "Action",
-    width: 200,
-    render: (_, record) => (
-      <>
-        <Button type="link" onClick={() => showEditModal(record)}>
-          <CiEdit className="text-lg" />
-        </Button>
-        <Button type="link" danger onClick={() => showDeleteConfirm(record)}>
-          <CiTrash className="text-lg" />
-        </Button>
-      </>
-    ),
-  },
+// Trong form, mỗi dòng sản phẩm chỉ gồm { product: productId, buyQuantity }
+const toFormValues = (order) => ({
+  fullName: order.fullName,
+  phoneNum: order.phoneNum,
+  address: order.address,
+  note: order.note,
+  status: order.status,
+  products: order.products.map((item) => ({
+    product: item.product_id,
+    buyQuantity: item.buyQuantity,
+  })),
+});
+
+const itemPrice = (item) => item.currentPrice ?? item.price ?? 0;
+
+const buildColumns = ({ onEdit, onDelete }) => [
+  actionColumn({ onEdit, onDelete }),
   {
     title: "Products",
     dataIndex: "products",
-    width: 200,
-    key: "products",
+    width: 250,
     render: (products) =>
-      products?.map((product, index) => (
-        <div key={index} className="line-clamp-1">
-          {product?.name}
+      products?.map((item) => (
+        <div key={item._id} className="line-clamp-1">
+          {item.buyQuantity} × {item.name}
         </div>
       )),
   },
-  {
-    title: "Quantity",
-    dataIndex: "products",
-    key: "products",
-    width: 100,
-    render: (products) =>
-      products?.map((product, index) => (
-        <div key={index}>{product?.buyQuantity || product?.quantity}</div>
-      )),
-  },
-  {
-    title: "Payment ID",
-    dataIndex: "paymentId",
-    width: 250,
-    key: "paymentId",
-  },
-  {
-    title: "Amount",
-    dataIndex: "amount",
-    key: "amount",
-    width: 100,
-    render: (amount) => <div>{parseInt(amount || 0)}</div>,
-  },
-  {
-    title: "User",
-    dataIndex: ["userId", "username"],
-    key: "username",
-    width: 100,
-  },
-  {
-    title: "Receiver",
-    dataIndex: "fullName",
-    key: "fullName",
-    width: 200,
-  },
-  {
-    title: "Phone Number",
-    dataIndex: "phoneNum",
-    key: "phoneNum",
-    width: 150,
-  },
-  {
-    title: "Address",
-    dataIndex: "address",
-    width: 250,
-    key: "address",
-  },
-  {
-    title: "Note",
-    dataIndex: "note",
-    width: 200,
-    key: "note",
-    render: (note) => <div className="line-clamp-2">{note}</div>,
-  },
+  { title: "Payment ID", dataIndex: "paymentId", width: 250 },
+  { title: "Amount", dataIndex: "amount", width: 130, render: formatVND },
+  { title: "User", dataIndex: ["userId", "username"], width: 120 },
+  { title: "Receiver", dataIndex: "fullName", width: 200 },
+  { title: "Phone Number", dataIndex: "phoneNum", width: 150 },
+  { title: "Address", dataIndex: "address", width: 250 },
+  clampColumn("Note", "note", 200),
   {
     title: "Status",
-    key: "status",
+    dataIndex: "status",
     width: 200,
-    render: (_, record) => {
-      let color;
-      let statusText;
-      switch (record.status) {
-        case 0:
-          color = "volcano";
-          statusText = "Đã hủy";
-          break;
-        case 1:
-          color = "orange";
-          statusText = "Đang xử lý";
-          break;
-        case 2:
-          color = "blue";
-          statusText = "Đã thanh toán";
-          break;
-        case 3:
-          color = "green";
-          statusText = "Giao hàng thành công";
-          break;
-        default:
-          color = "grey";
-          statusText = "Không xác định";
-      }
-
-      return (
-        <Tag color={color} key={record.id}>
-          {statusText}
-        </Tag>
-      );
-    },
+    render: (status) => <StatusTag status={status} tags={ORDER_STATUS_TAGS} />,
   },
-  {
-    title: "Order date",
-    dataIndex: "orderDate",
-    width: 200,
-    key: "orderDate",
-    render: (text) => (text ? new Date(text).toLocaleString() : null),
-  },
-  {
-    title: "Updated At",
-    dataIndex: "updatedAt",
-    width: 200,
-    key: "updatedAt",
-    render: (text) => (text ? new Date(text).toLocaleString() : null),
-  },
+  dateColumn("Order date", "orderDate"),
+  dateColumn("Updated At", "updatedAt"),
 ];
 
-const AOrder = () => {
-  const [order, setOrder] = useState([]);
-  const [products, setProducts] = useState([]);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isEdit, setIsEdit] = useState(false);
-  const [currentRecord, setCurrentRecord] = useState(null);
+function AOrder() {
+  const { items: orders, loading, query, setQuery, reload } = useSearchList(
+    getOrders,
+    searchOrders
+  );
+  const { data: products } = useFetch(getProducts, [], []);
   const [form] = Form.useForm();
-  const [isDeleteConfirmVisible, setIsDeleteConfirmVisible] = useState(false);
-  const [pagination, setPagination] = useState({ current: 1, pageSize: 10 });
-  const [searchQuery, setSearchQuery] = useState("");
+  const modal = useFormModal(form, toFormValues);
 
-  useEffect(() => {
-    const fetchOrders = async () => {
-      const data = await GetAllOrder();
-      setOrder(data.reverse());
-    };
-    fetchOrders();
-    const fetchProducts = async () => {
-      const data = await GetAllProduct();
-      setProducts(data.reverse());
-    };
-    fetchProducts();
-  }, []);
+  const productById = useMemo(
+    () => Object.fromEntries(products.map((product) => [product._id, product])),
+    [products]
+  );
+  const productOptions = products.map((product) => ({ value: product._id, label: product.name }));
 
-  const handleSubmit = async (values) => {
+  /**
+   * Chuyển dòng sản phẩm trong form thành item của đơn hàng.
+   * Sản phẩm đã có sẵn trong đơn thì giữ nguyên giá lúc mua, sản phẩm mới thì lấy giá hiện tại.
+   */
+  const toOrderItem = ({ product: productId, buyQuantity }) => {
+    const existingItem = modal.record?.products.find((item) => item.product_id === productId);
+    if (existingItem) return { ...existingItem, buyQuantity: Number(buyQuantity) };
+
+    const product = productById[productId];
+    return {
+      product_id: productId,
+      name: product?.name,
+      price: product?.price,
+      currentPrice: product?.currentPrice,
+      buyQuantity: Number(buyQuantity),
+    };
+  };
+
+  const handleSubmit = async ({ products: rows = [], ...info }) => {
+    const orderItems = rows.map(toOrderItem);
+    const amount = orderItems.reduce((sum, item) => sum + itemPrice(item) * item.buyQuantity, 0);
+    const data = { ...info, products: orderItems, amount };
+
     try {
-      if (isEdit) {
-        await updateOrder(currentRecord._id, values);
+      if (modal.isEdit) {
+        await updateOrder(modal.record._id, data);
         notification.success({ message: "Order updated successfully" });
       } else {
-        await createOrder(values);
+        await createOrder(data);
         notification.success({ message: "Order created successfully" });
       }
-      setIsModalOpen(false);
-      form.resetFields();
-      const data = await GetAllOrder();
-      setOrder(data.reverse());
+      modal.close();
+      reload();
     } catch (error) {
-      notification.error({ message: "Failed to save order" });
+      notification.error({ message: getErrorMessage(error, "Failed to save order") });
     }
   };
 
-  const showModal = (record = null) => {
-    setIsEdit(!!record);
-    setCurrentRecord(record);
-    if (record) {
-      form.setFieldsValue(record);
-    } else {
-      form.resetFields();
-    }
-    setIsModalOpen(true);
-  };
-
-  const handleCancel = () => {
-    setIsModalOpen(false);
-    form.resetFields();
-  };
-
-  const handleDelete = async () => {
-    try {
-      await deleteOrder(currentRecord._id);
-      notification.success({ message: "Order deleted successfully" });
-      const data = await GetAllOrder();
-      setOrder(data.reverse());
-    } catch (error) {
-      notification.error({ message: "Failed to delete order" });
-    }
-    setIsDeleteConfirmVisible(false);
-  };
-
-  const showDeleteConfirm = (record) => {
-    setCurrentRecord(record);
-    setIsDeleteConfirmVisible(true);
-  };
-
-  const handleTableChange = (pagination) => {
-    setPagination(pagination);
-    console.log("Pagination changed:", pagination);
-  };
-
-  const handleFetchOrder = async (query = "") => {
-    try {
-      if (!query) {
-        const fetchOrder = async () => {
-          const data = await GetAllOrder();
-          setOrder(data.reverse());
-        };
-        fetchOrder();
-      }
-      const data = await SearchOrder(query); // Gọi hàm từ file API
-      setOrder(data.reverse());
-    } catch (error) {
-      console.error("Error fetching products:", error);
-    }
-  };
-
-  const handleSearch = (e) => {
-    const query = e.target.value;
-    setSearchQuery(query);
-    handleFetchOrder(query);
-  };
+  const handleDelete = (order) =>
+    confirmDelete({ itemName: "order", onDelete: () => deleteOrder(order._id), onDone: reload });
 
   return (
     <>
-      <div className="mb-4 text-2xl font-bold">List orders</div>
-      <div className="flex flex-row justify-between items-center">
-        <div className="flex flex-row gap-2">
-          <div>
-            <div>Search</div>
-            <Input
-              placeholder="Search orders"
-              value={searchQuery}
-              onChange={handleSearch}
-              style={{ marginBottom: 16, width: 300 }}
-            />
-          </div>
-          {/* <div>
-            <div>Created At</div>
-            <RangePicker onChange={handleDateChange} />
-          </div> */}
-        </div>
-        <Button
-          type="primary"
-          className="mb-5 float-right"
-          onClick={() => showModal()}
-        >
-          Add New
-        </Button>
-      </div>
+      <AdminToolbar
+        title="List orders"
+        query={query}
+        onQueryChange={setQuery}
+        searchPlaceholder="Search orders"
+        onAdd={modal.openCreate}
+      />
       <Table
-        columns={columns(showModal, showDeleteConfirm)}
-        dataSource={order}
         rowKey="_id"
+        columns={buildColumns({ onEdit: modal.openEdit, onDelete: handleDelete })}
+        dataSource={orders}
+        loading={loading}
         scroll={{ x: 2000, y: 500 }}
-        pagination={{
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          pageSizeOptions: ["5", "10", "20", "50"],
-          showSizeChanger: true,
-          onChange: (page, pageSize) => {
-            setPagination({ current: page, pageSize });
-          },
-          showTotal: (total) => `Total items: ${total}`,
-        }}
-        onChange={handleTableChange}
+        pagination={TABLE_PAGINATION}
       />
 
       <Modal
-        title={isEdit ? "Update Order" : "Add New Order"}
-        open={isModalOpen}
-        onCancel={handleCancel}
+        title={modal.isEdit ? "Update Order" : "Add New Order"}
+        open={modal.open}
+        onCancel={modal.close}
         footer={null}
         width={1000}
+        forceRender
       >
         <Form form={form} layout="vertical" onFinish={handleSubmit}>
-          <Form.List name="products">
-            {(fields, { add, remove }) => (
+          <Form.List
+            name="products"
+            rules={[
+              {
+                validator: (_, rows) =>
+                  rows?.length ? Promise.resolve() : Promise.reject(new Error("Add at least one product")),
+              },
+            ]}
+          >
+            {(fields, { add, remove }, { errors }) => (
               <>
-                {fields.map(({ key, name, fieldKey, ...restField }) => (
-                  <div key={key} className="flex gap-4 items-center mb-4">
+                {fields.map(({ key, name }) => (
+                  <div key={key} className="flex gap-4 items-center">
                     <Form.Item
-                      {...restField}
                       name={[name, "product"]}
-                      fieldKey={[fieldKey, "product"]}
-                      label="Product Name"
-                      rules={[
-                        { required: true, message: "Please select a product" },
-                      ]}
+                      label="Product"
+                      rules={[{ required: true, message: "Please select a product" }]}
                       className="w-4/5"
                     >
                       <Select
-                        placeholder="Select a product"
                         showSearch
-                        optionFilterProp="children"
-                        filterOption={(input, option) =>
-                          option?.children
-                            .toLowerCase()
-                            .includes(input.toLowerCase())
-                        }
-                        onChange={(value, option) => {
-                          form.setFieldsValue({
-                            products: form
-                              .getFieldValue("products")
-                              .map((item, idx) =>
-                                idx === name
-                                  ? {
-                                      ...item,
-                                      product_id: value,
-                                      name: option.children,
-                                      currentPrice: option.currentPrice,
-                                    }
-                                  : item
-                              ),
-                          });
-                        }}
-                      >
-                        {products.map((product) => (
-                          <Select.Option
-                            key={product._id}
-                            value={product._id}
-                            currentPrice={product.currentPrice}
-                          >
-                            {product.name}
-                          </Select.Option>
-                        ))}
-                      </Select>
+                        optionFilterProp="label"
+                        placeholder="Select a product"
+                        options={productOptions}
+                      />
                     </Form.Item>
                     <Form.Item
-                      {...restField}
                       name={[name, "buyQuantity"]}
-                      fieldKey={[fieldKey, "buyQuantity"]}
                       label="Quantity"
-                      rules={[
-                        { required: true, message: "Please enter quantity" },
-                      ]}
+                      rules={[{ required: true, message: "Please enter quantity" }]}
                     >
-                      <Input type="number" placeholder="Enter quantity" />
+                      <InputNumber min={1} placeholder="Quantity" />
                     </Form.Item>
-                    <Button
-                      type="link"
-                      danger
-                      onClick={() => remove(name)}
-                      style={{ marginTop: 10 }}
-                    >
+                    <Button type="link" danger onClick={() => remove(name)}>
                       X
                     </Button>
                   </div>
@@ -383,18 +189,24 @@ const AOrder = () => {
                 <Button type="dashed" onClick={() => add()} block>
                   Add Product
                 </Button>
+                <Form.ErrorList errors={errors} />
               </>
             )}
           </Form.List>
-          <Form.Item
-            name="fullName"
-            label="Receiver's Name"
-            rules={[
-              { required: true, message: "Please enter the receiver's name" },
-            ]}
-          >
-            <Input />
-          </Form.Item>
+
+          <div className="flex flex-row gap-4 mt-4">
+            <Form.Item
+              name="fullName"
+              label="Receiver's Name"
+              rules={[{ required: true, message: "Please enter the receiver's name" }]}
+              className="w-1/2"
+            >
+              <Input />
+            </Form.Item>
+            <Form.Item name="phoneNum" label="Phone Number" className="w-1/2">
+              <Input />
+            </Form.Item>
+          </div>
           <Form.Item
             name="address"
             label="Address"
@@ -407,35 +219,18 @@ const AOrder = () => {
             label="Status"
             rules={[{ required: true, message: "Please select the status" }]}
           >
-            <Select placeholder="Select a status">
-              <Select.Option value={1}>Đang xử lý</Select.Option>
-              <Select.Option value={0}>Hủy</Select.Option>
-              <Select.Option value={2}>Đã thanh toán</Select.Option>
-              <Select.Option value={3}>Giao hàng thành công</Select.Option>
-            </Select>
+            <Select placeholder="Select a status" options={toSelectOptions(ORDER_STATUS_TAGS)} />
           </Form.Item>
           <Form.Item name="note" label="Note">
             <Input.TextArea rows={3} />
           </Form.Item>
           <Button type="primary" htmlType="submit" className="w-full">
-            {isEdit ? "Update" : "Create"}
+            {modal.isEdit ? "Update" : "Create"}
           </Button>
         </Form>
       </Modal>
-
-      <Modal
-        title="Confirm Delete"
-        open={isDeleteConfirmVisible}
-        onOk={handleDelete}
-        onCancel={() => setIsDeleteConfirmVisible(false)}
-        okText="Delete"
-        okButtonProps={{ danger: true }}
-        cancelText="Cancel"
-      >
-        <p>Are you sure you want to delete this order?</p>
-      </Modal>
     </>
   );
-};
+}
 
 export default AOrder;

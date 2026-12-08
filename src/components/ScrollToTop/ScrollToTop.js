@@ -1,51 +1,27 @@
-import React, { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { BsChevronDoubleUp } from "react-icons/bs";
 
-const ScrollToTopButton = () => {
+const SHOW_AFTER_PX = 200;
+
+function ScrollToTopButton() {
   const [isVisible, setIsVisible] = useState(false);
 
-  const handleScroll = () => {
-    const scrollTop = window.pageYOffset || document.documentElement.scrollTop;
-    setIsVisible(scrollTop > 200); // Hiện nút khi cuộn xuống hơn 200px
-  };
-
-  const scrollToTop = () => {
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  };
-
   useEffect(() => {
+    const handleScroll = () => setIsVisible(window.scrollY > SHOW_AFTER_PX);
     window.addEventListener("scroll", handleScroll);
-    return () => {
-      window.removeEventListener("scroll", handleScroll);
-    };
+    return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  if (!isVisible) return null;
+
   return (
-    <>
-      {isVisible && (
-        <button
-          onClick={scrollToTop}
-          style={{
-            position: "fixed",
-            bottom: "25px",
-            right: "25px",
-            padding: "16px",
-            fontSize: "20px",
-            backgroundColor: "#007bff",
-            color: "#fff",
-            border: "none",
-            borderRadius: "50%",
-            cursor: "pointer",
-          }}
-        >
-          <BsChevronDoubleUp />
-        </button>
-      )}
-    </>
+    <button
+      onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+      className="fixed bottom-[25px] right-[25px] p-4 text-xl bg-[#007bff] text-white rounded-full cursor-pointer"
+    >
+      <BsChevronDoubleUp />
+    </button>
   );
-};
+}
 
 export default ScrollToTopButton;
