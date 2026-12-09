@@ -1,38 +1,23 @@
-import React, {useState, useEffect, useCallback} from "react";
-import { SlideProduct } from "../../../components/SlideProduct/SlideProduct";
+import ProductSlider from "../../../components/ProductSlider/ProductSlider";
 import TitleSection from "../../../components/TitleSection/TitleSection";
-import { GetProductByCategoryId } from "../../../api/ApiProduct";
+import useFetch from "../../../hooks/useFetch";
+import { getProductsByCategory } from "../../../api/productApi";
 
-function BoxProduct({ dataCategory }) {
-  const [listProduct, setListProduct] = useState([]);
-  const [loading, setLoading] = useState(true);
+/** Một khối sản phẩm theo danh mục trên trang chủ (ẩn nếu danh mục chưa có sản phẩm). */
+function BoxProduct({ category }) {
+  const { data: products } = useFetch(
+    () => getProductsByCategory(category._id),
+    [category._id],
+    []
+  );
 
-  const loadProducts = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await GetProductByCategoryId(dataCategory?._id);
-      setListProduct(data);
-    } catch (err) {
-    } finally {
-      setLoading(false);
-    }
-  }, [dataCategory?._id]);
-
-  useEffect(() => {
-    loadProducts();
-  }, [loadProducts]);
-
-  if (loading) {
-    return <p>Loading products...</p>;
-  }
+  if (!products.length) return null;
 
   return (
-    listProduct.length !== 0 && (
-      <div className="w-[1240px] mt-10 mx-auto">
-        <TitleSection title={dataCategory?.name} dataCategory={dataCategory} />
-        <SlideProduct dataCategory={dataCategory} />
-      </div>
-    )
+    <div className="w-[1240px] mt-10 mx-auto">
+      <TitleSection title={category.name} categoryId={category._id} />
+      <ProductSlider products={products} />
+    </div>
   );
 }
 

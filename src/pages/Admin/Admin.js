@@ -1,78 +1,56 @@
-import React, { useEffect, useState } from "react";
-import axios from "axios";
-import { OrderPieChart } from "../../components/Charts/PieChart";
-import { SimpleBarChart } from "../../components/Charts/SimpleBarChart";
-import { SimpleLineChart } from "../../components/Charts/SimpleLineChart";
-import { formatVND } from "../../utils/common";
+import { IncomeBarChart } from "../../components/Charts/IncomeBarChart";
+import { OrderCountLineChart } from "../../components/Charts/OrderCountLineChart";
+import { OrderStatusPieChart } from "../../components/Charts/OrderStatusPieChart";
+import useFetch from "../../hooks/useFetch";
+import { getStatistics } from "../../api/statisticsApi";
+import { formatVND } from "../../utils/format";
 
+function StatCard({ title, value }) {
+  return (
+    <div className="w-1/4 bg-white p-4 rounded-xl min-h-[120px]">
+      <div className="text-xl font-semibold">{title}</div>
+      <div className="text-lg mt-2">{value}</div>
+    </div>
+  );
+}
+
+function ChartCard({ title, className, children }) {
+  return (
+    <div className={`bg-white p-4 rounded-xl ${className}`}>
+      {title && <div className="mb-4 underline">{title}</div>}
+      {children}
+    </div>
+  );
+}
+
+/** Dashboard thống kê của admin. */
 function Admin() {
-  const [statistics, setStatistics] = useState({
-    totalProducts: 0,
-    totalOrders: 0,
-    totalAmount: 0,
-    currentMonthTotalAmount: 0,
-  });
-
-  useEffect(() => {
-    const fetchStatistics = async () => {
-      try {
-        const response = await axios.get(
-          "http://localhost:3001/api/statistics"
-        ); // Assuming API endpoint for statistics
-        setStatistics(response.data); // Assuming response contains the necessary data
-      } catch (error) {
-        console.error("Error fetching statistics:", error);
-      }
-    };
-
-    fetchStatistics();
-  }, []);
+  const { data: stats } = useFetch(getStatistics, [], {});
 
   return (
     <div className="flex flex-col gap-10 w-full">
       <div className="text-2xl font-bold">Thống kê</div>
-      {/* Section 1: Total Products and Orders */}
+
       <div className="w-full flex flex-row gap-4">
-        <div className="w-1/4 bg-white p-4 rounded-xl min-h-[120px]">
-          <div className="text-xl font-semibold">Tổng Sản Phẩm</div>
-          <div className="text-lg mt-2">{statistics?.totalProducts}</div>
-        </div>
-        <div className="w-1/4 bg-white p-4 rounded-xl">
-          <div className="text-xl font-semibold">Tổng Đơn Hàng</div>
-          <div className="text-lg mt-2">{statistics?.totalOrders}</div>
-        </div>
-        <div className="w-1/4 bg-white p-4 rounded-xl">
-          <div className="text-xl font-semibold">Tổng Số Tiền </div>
-          <div className="text-lg mt-2">
-            {formatVND(statistics?.totalAmount)} VNĐ
-          </div>
-        </div>
-        <div className="w-1/4 bg-white p-4 rounded-xl">
-          <div className="text-xl font-semibold">Số Tiền Tháng</div>
-          <div className="text-lg mt-2">
-            {formatVND(statistics?.currentMonthTotalAmount)} VNĐ
-          </div>
-        </div>
+        <StatCard title="Tổng Sản Phẩm" value={stats.totalProducts ?? 0} />
+        <StatCard title="Tổng Đơn Hàng" value={stats.totalOrders ?? 0} />
+        <StatCard title="Tổng Số Tiền" value={formatVND(stats.totalAmount)} />
+        <StatCard title="Số Tiền Tháng" value={formatVND(stats.currentMonthTotalAmount)} />
       </div>
 
-      {/* Charts Section */}
       <div className="flex flex-row gap-4 w-full">
-        <div className="w-8/12 bg-white p-4 rounded-xl">
-          <div className="mb-4 underline">Thống kê đơn hàng</div>
-          <SimpleLineChart />
-        </div>
-        <div className="w-4/12 bg-white p-4 rounded-xl">
-          <OrderPieChart />
-        </div>
+        <ChartCard title="Thống kê đơn hàng" className="w-8/12">
+          <OrderCountLineChart />
+        </ChartCard>
+        <ChartCard className="w-4/12">
+          <OrderStatusPieChart />
+        </ChartCard>
       </div>
+
       <div className="flex flex-row gap-4 w-full">
-        <div className="w-8/12 bg-white p-4 rounded-xl">
-          <div className="mb-4 underline">Thống kê doanh thu tháng</div>
-          <SimpleBarChart />
-        </div>
-        {/* <div className="w-4/12 bg-white p-4 rounded-xl">
-          <OrderPieChart />
-        </div> */}
+        <ChartCard title="Thống kê doanh thu tháng" className="w-8/12">
+          <IncomeBarChart />
+        </ChartCard>
       </div>
     </div>
   );

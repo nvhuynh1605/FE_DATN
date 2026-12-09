@@ -1,124 +1,72 @@
-import React, { useEffect } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { message } from "antd";
 import SuccessImage from "../../assets/images/success-img";
 import FailureImage from "../../assets/images/failure-img";
-import { useLocation } from "react-router-dom";
-import axios from "axios";
-import { message } from "antd";
+import { executePaypalPayment } from "../../api/orderApi";
+import { getUserId } from "../../utils/auth";
+import { takePaymentInfo } from "../../utils/paypal";
 
-function PaymentSuccess() {
+const primaryButton =
+  "text-center py-2.5 px-4 !bg-gradient-to-b from-[#003FA4] to-[#002868] !text-white text-base font-semibold rounded-lg";
+const secondaryButton =
+  "text-center py-2.5 px-4 !bg-gradient-to-b from-[#E00D25] to-[#950A19] !text-white text-base font-semibold rounded-lg";
+
+function PaymentResult({ title, image, secondaryLink }) {
   return (
     <div className="flex flex-col items-center w-[1240px] mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-center px-4 sm:px-0 w-full xl:w-10/12 pt-5 sm:pt-20 sm:pt-18 sm:pb-40">
+      <div className="flex flex-col sm:flex-row justify-between items-center px-4 sm:px-0 w-full xl:w-10/12 pt-5 sm:pt-20 sm:pb-40">
         <div className="flex flex-col gap-8 w-full sm:w-2/5 order-2 sm:order-1 text-center sm:text-left">
-          <div className="flex flex-col gap-3">
-            <p className="text-3xl font-bold text-blue-900">
-              Thanh toán thành công
-            </p>
-          </div>
+          <p className="text-3xl font-bold text-blue-900">{title}</p>
           <div className="flex flex-col gap-2.5 w-full">
-            <Link
-              to={"/"}
-              className="text-center py-2.5 px-4 !bg-gradient-to-b from-[#003FA4] to-[#002868] !text-white text-base font-semibold rounded-lg"
-            >
+            <Link to="/" className={primaryButton}>
               Trang chủ
             </Link>
-            <Link
-              to={"/order-history"}
-              className="text-center py-2.5 px-4 !bg-gradient-to-b from-[#E00D25] to-[#950A19] !text-white text-base font-semibold rounded-lg"
-            >
-              Lịch sử mua hàng
+            <Link to={secondaryLink.to} className={secondaryButton}>
+              {secondaryLink.label}
             </Link>
           </div>
         </div>
-        <div className="relative order-1">
-          <SuccessImage />
-        </div>
+        <div className="relative order-1">{image}</div>
       </div>
     </div>
   );
 }
 
-function PaymentFailure() {
-  return (
-    <div className="flex flex-col items-center w-[1240px] mx-auto">
-      <div className="flex flex-col sm:flex-row justify-between items-center px-4 sm:px-0 w-full xl:w-10/12 pt-5 sm:pt-20 sm:pt-18 sm:pb-40">
-        <div className="flex flex-col gap-8 w-full sm:w-2/5 order-2 sm:order-1 text-center sm:text-left">
-          <div className="flex flex-col gap-3">
-            <p className="text-3xl font-bold text-blue-900">Thanh toán thất bại</p>
-          </div>
-          <div className="flex flex-col gap-2.5 w-full">
-            <Link
-              to={"/"}
-              className="text-center py-2.5 px-4 !bg-gradient-to-b from-[#003FA4] to-[#002868] !text-white text-base font-semibold rounded-lg"
-            >
-              Trang chủ
-            </Link>
-            <Link
-              href="/"
-              className="text-center py-2.5 px-4 !bg-gradient-to-b from-[#E00D25] to-[#950A19] !text-white text-base font-semibold rounded-lg"
-            >
-              Trở lại
-            </Link>
-          </div>
-        </div>
-        <div className="relative order-1">
-          <FailureImage />
-        </div>
-      </div>
-    </div>
-  );
-}
-
+/**
+ * PayPal redirect về: /payment-detail?type=success&paymentId=...&PayerID=...
+ * Trang này gọi backend để xác nhận thanh toán và tạo đơn hàng.
+ */
 function PaymentDetail() {
-  const useQuery = () => {
-    return new URLSearchParams(useLocation().search);
-  };
+  const [searchParams] = useSearchParams();
+  const isSuccess = searchParams.get("type") === "success";
+  const paymentId = searchParams.get("paymentId");
+  const payerId = searchParams.get("PayerID");
 
-  const query = useQuery();
-  const type = query.get("type");
-  const paymentId = query.get("paymentId");
-  const PayerID = query.get("PayerID");
+  // Tránh gọi 2 lần (React StrictMode chạy effect 2 lần ở môi trường dev)
+  const hasExecuted = useRef(false);
 
   useEffect(() => {
-    const executePayment = async () => {
+    if (!paymentId || !payerId || hasExecuted.current) return;
+    hasExecuted.current = true;
 
-      if (paymentId && PayerID) {
-        try {
-          const userId = localStorage.getItem("userId");
-          const paymentInfo = JSON.parse(localStorage.getItem("paymentInfo"));
+    executePaypalPayment({ paymentId, PayerID: payerId, userId: getUserId(), ...takePaymentInfo() })
+      .then(() => message.success("Thanh toán thành công!"))
+      .catch((error) => console.error("Error executing payment:", error));
+  }, [paymentId, payerId]);
 
-          const payload = {
-            paymentId,
-            PayerID,
-            userId,
-            fullName: paymentInfo.fullName,
-            address: paymentInfo.address,
-            note: paymentInfo.note,
-          };
-
-          const response = await axios.get(
-            "http://localhost:3001/api/execute-payment",
-            {
-              params: { ...payload },
-            }
-          );
-
-          localStorage.removeItem("paymentInfo");
-
-          console.log("Payment Successful:", response.data);
-          message.success("Thanh toán thành công!");
-        } catch (error) {
-          console.error("Error executing payment:", error);
-        }
-      }
-    };
-
-    executePayment();
-  }, [paymentId, PayerID]);
-
-  return (
-    <div>{type === "success" ? <PaymentSuccess /> : <PaymentFailure />}</div>
+  return isSuccess ? (
+    <PaymentResult
+      title="Thanh toán thành công"
+      image={<SuccessImage />}
+      secondaryLink={{ to: "/order-history", label: "Lịch sử mua hàng" }}
+    />
+  ) : (
+    <PaymentResult
+      title="Thanh toán thất bại"
+      image={<FailureImage />}
+      secondaryLink={{ to: "/cart", label: "Trở lại giỏ hàng" }}
+    />
   );
 }
 

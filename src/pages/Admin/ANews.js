@@ -1,249 +1,91 @@
-import React, { useState, useEffect } from "react";
-import {
-  Tag,
-  Table,
-  Button,
-  Modal,
-  Form,
-  Input,
-  message,
-  Select,
-  Upload,
-  notification,
-} from "antd";
-import { CiEdit, CiTrash } from "react-icons/ci";
-import {
-  GetAllNews,
-  CreateNews,
-  UpdateNews,
-  DeleteNews,
-  searchNews,
-  //   searchNews,
-} from "../../api/ApiNews";
+import { Button, Form, Input, Modal, Select, Table, Upload, message } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
+import AdminToolbar from "./components/AdminToolbar";
+import confirmDelete from "./components/confirmDelete";
+import { actionColumn } from "./components/RowActions";
+import { TABLE_PAGINATION, clampColumn, dateColumn } from "./components/tableConfig";
+import StatusTag from "../../components/StatusTag/StatusTag";
+import useFormModal from "../../hooks/useFormModal";
+import useSearchList from "../../hooks/useSearchList";
+import { createNews, deleteNews, getNews, searchNews, updateNews } from "../../api/newsApi";
+import { getErrorMessage } from "../../api/client";
+import { ACTIVE_STATUS_TAGS, toSelectOptions } from "../../constants/status";
+import { getUserId } from "../../utils/auth";
+import { getUploadedFile, toFormData, uploadValueFromEvent } from "../../utils/form";
 
-const columns = (showEditModal, showDeleteConfirm) => [
-  {
-    title: "Action",
-    width: 200,
-    render: (_, record) => (
-      <>
-        <Button type="link" onClick={() => showEditModal(record)}>
-          <CiEdit className="text-lg" />
-        </Button>
-        <Button type="link" danger onClick={() => showDeleteConfirm(record)}>
-          <CiTrash className="text-lg" />
-        </Button>
-      </>
-    ),
-  },
-  {
-    title: "Created by",
-    dataIndex: ["user", "username"],
-    key: "user",
-  },
-  {
-    title: "Title",
-    dataIndex: "title",
-    key: "title",
-    render: (title) => <div className="line-clamp-2">{title}</div>,
-  },
-  {
-    title: "Content",
-    dataIndex: "content",
-    key: "content",
-    render: (content) => <div className="line-clamp-2">{content}</div>,
-  },
-  {
-    title: "Created At",
-    dataIndex: "createdAt",
-    width: 200,
-    key: "createdAt",
-    render: (text) => (text ? new Date(text).toLocaleString() : ""),
-  },
-  {
-    title: "Updated At",
-    dataIndex: "updatedAt",
-    width: 200,
-    key: "updatedAt",
-    render: (text) => (text ? new Date(text).toLocaleString() : ""),
-  },
-  {
-    title: "Status",
-    key: "status",
-    render: (_, record) => {
-      const color = record.status === 1 ? "green" : "volcano";
-      const statusText = record.status === 1 ? "Active" : "Draft";
+const toFormValues = ({ title, content, status }) => ({ title, content, status });
 
-      return (
-        <Tag color={color} key={record.id}>
-          {statusText.toUpperCase()}
-        </Tag>
-      );
-    },
-  },
-];
-
-const ANews = () => {
-  const [newsList, setNewsList] = useState([]);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isEdit, setIsEdit] = useState(false);
+function ANews() {
+  const { items, loading, query, setQuery, reload } = useSearchList(getNews, searchNews);
   const [form] = Form.useForm();
-  const [imageFile, setImageFile] = useState(null);
-  const [currentRecord, setCurrentRecord] = useState(null);
-  const [isDeleteConfirmVisible, setIsDeleteConfirmVisible] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const modal = useFormModal(form, toFormValues);
 
-  useEffect(() => {
-    const fetchNews = async () => {
-      const data = await GetAllNews();
-      setNewsList(data.reverse());
-    };
-    fetchNews();
-  }, []);
+  const handleSave = async () => {
+    const values = await form.validateFields().catch(() => null);
+    if (!values) return;
 
-  const handleFetchNews = async (query = "") => {
+    const { image, ...fields } = values;
+    // `user`: người tạo (khi thêm mới) hoặc người cập nhật (khi sửa)
+    const formData = toFormData({ ...fields, user: getUserId() }, { image: getUploadedFile(image) });
+
     try {
-      if (!query) {
-        const data = await GetAllNews();
-        setNewsList(data.reverse());
+      if (modal.isEdit) {
+        await updateNews(modal.record._id, formData);
+        message.success("News updated successfully");
       } else {
-        const data = await searchNews(query); // Gọi hàm tìm kiếm
-        setNewsList(data.reverse());
+        await createNews(formData);
+        message.success("News created successfully");
       }
+      modal.close();
+      reload();
     } catch (error) {
-      console.error("Error fetching news:", error);
+      message.error(getErrorMessage(error, "Failed to save the news"));
     }
   };
 
-  const handleSearch = (e) => {
-    const query = e.target.value;
-    setSearchQuery(query);
-    handleFetchNews(query);
-  };
+  const handleDelete = (news) =>
+    confirmDelete({ itemName: "news", onDelete: () => deleteNews(news._id), onDone: reload });
 
-  const showModal = (record = null) => {
-    setIsEdit(!!record);
-    setCurrentRecord(record);
-    if (record) {
-      form.setFieldsValue({
-        title: record.title,
-        content: record.content,
-        status: record.status,
-      });
-    } else {
-      form.resetFields();
-    }
-    setIsModalOpen(true);
-  };
-
-  const handleCancel = () => {
-    setIsModalOpen(false);
-    form.resetFields();
-  };
-
-  const handleOk = () => {
-    form
-      .validateFields()
-      .then(async (values) => {
-        try {
-          const userId = localStorage.getItem("userId");
-          const formData = new FormData();
-          formData.append("title", values.title);
-          formData.append("user", userId);
-          formData.append("content", values.content);
-          formData.append("status", values.status);
-
-          if (imageFile instanceof File || imageFile instanceof Blob) {
-            formData.append("image", imageFile); // Attach the image as binary data
-          }
-
-          if (isEdit && currentRecord) {
-            await UpdateNews(currentRecord._id, formData);
-            notification.success({ message: "News updated successfully" });
-          } else {
-            await CreateNews(formData);
-            notification.success({ message: "News created successfully" });
-          }
-
-          const updatedNewsList = await GetAllNews();
-          setNewsList(updatedNewsList.reverse());
-          setIsModalOpen(false);
-          setImageFile(null);
-          form.resetFields();
-        } catch (error) {
-          message.error("Failed to save the news");
-        }
-      })
-      .catch(() => {
-        message.error("Please provide all required fields");
-      });
-  };
-
-  const handleImageChange = (info) => {
-    const file = info.fileList[0]?.originFileObj;
-    setImageFile(file);
-    form.setFieldsValue({ image: file || undefined }); // Đồng bộ với form
-  };
-
-  const showDeleteConfirm = (record) => {
-    setCurrentRecord(record);
-    setIsDeleteConfirmVisible(true);
-  };
-
-  const handleDelete = async () => {
-    try {
-      await DeleteNews(currentRecord._id);
-      message.success("News deleted successfully");
-      const updatedNewsList = await GetAllNews();
-      setNewsList(updatedNewsList);
-      setIsDeleteConfirmVisible(false);
-    } catch (error) {
-      message.error(error.response.data.message);
-    }
-  };
+  const columns = [
+    actionColumn({ onEdit: modal.openEdit, onDelete: handleDelete }),
+    { title: "Created by", dataIndex: ["user", "username"] },
+    clampColumn("Title", "title"),
+    clampColumn("Content", "content"),
+    dateColumn("Created At", "createdAt"),
+    dateColumn("Updated At", "updatedAt"),
+    {
+      title: "Status",
+      dataIndex: "status",
+      render: (status) => <StatusTag status={status} tags={ACTIVE_STATUS_TAGS} />,
+    },
+  ];
 
   return (
     <>
-      <div className="mb-4 text-2xl font-bold">News Management</div>
-      <div className="flex flex-row justify-between items-center">
-        <div className="flex flex-row gap-2">
-          <div>
-            <div>Search</div>
-            <Input
-              placeholder="Search news"
-              value={searchQuery}
-              onChange={handleSearch}
-              style={{ marginBottom: 16, width: 300 }}
-            />
-          </div>
-        </div>
-        <Button
-          type="primary"
-          className="mb-5 float-right"
-          onClick={() => showModal()}
-        >
-          Add News
-        </Button>
-      </div>
+      <AdminToolbar
+        title="News Management"
+        query={query}
+        onQueryChange={setQuery}
+        searchPlaceholder="Search news"
+        onAdd={modal.openCreate}
+        addLabel="Add News"
+      />
       <Table
-        columns={columns(showModal, showDeleteConfirm)}
-        dataSource={newsList}
         rowKey="_id"
+        columns={columns}
+        dataSource={items}
+        loading={loading}
         scroll={{ y: 400 }}
-        pagination={{
-          pageSize: 10,
-          showSizeChanger: true,
-          pageSizeOptions: ["5", "10", "20", "50"],
-        }}
+        pagination={TABLE_PAGINATION}
       />
 
       <Modal
-        title={isEdit ? "Update News" : "Add New News"}
-        visible={isModalOpen}
-        onOk={handleOk}
-        onCancel={handleCancel}
+        title={modal.isEdit ? "Update News" : "Add News"}
+        open={modal.open}
+        onOk={handleSave}
+        onCancel={modal.close}
         width={700}
+        forceRender
       >
         <Form form={form} layout="vertical">
           <Form.Item
@@ -256,18 +98,11 @@ const ANews = () => {
           <Form.Item
             name="image"
             label="Image"
-            rules={
-              !isEdit
-                ? [{ required: true, message: "Please upload an image" }]
-                : []
-            }
+            valuePropName="fileList"
+            getValueFromEvent={uploadValueFromEvent}
+            rules={modal.isEdit ? [] : [{ required: true, message: "Please upload an image" }]}
           >
-            <Upload
-              listType="picture"
-              beforeUpload={() => false}
-              maxCount={1}
-              onChange={handleImageChange}
-            >
+            <Upload listType="picture" beforeUpload={() => false} maxCount={1}>
               <Button icon={<UploadOutlined />}>Upload Image</Button>
             </Upload>
           </Form.Item>
@@ -283,27 +118,12 @@ const ANews = () => {
             label="Status"
             rules={[{ required: true, message: "Please select the status" }]}
           >
-            <Select placeholder="Select a status">
-              <Select.Option value={1}>Active</Select.Option>
-              <Select.Option value={0}>Draft</Select.Option>
-            </Select>
+            <Select placeholder="Select a status" options={toSelectOptions(ACTIVE_STATUS_TAGS)} />
           </Form.Item>
         </Form>
       </Modal>
-
-      <Modal
-        title="Confirm Delete"
-        visible={isDeleteConfirmVisible}
-        onOk={handleDelete}
-        onCancel={() => setIsDeleteConfirmVisible(false)}
-        okText="Delete"
-        okButtonProps={{ danger: true }}
-        cancelText="Cancel"
-      >
-        <p>Are you sure you want to delete this news?</p>
-      </Modal>
     </>
   );
-};
+}
 
 export default ANews;

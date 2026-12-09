@@ -1,289 +1,191 @@
-import React, { useEffect, useState } from "react";
-import {
-  Tabs,
-  Form,
-  Input,
-  Button,
-  Breadcrumb,
-  message,
-  Upload,
-  Table,
-} from "antd";
-import { GetUserById, UpdateUser } from "../../api/ApiUser";
-import { getFeedbacksByUserId } from "../../api/ApiFeedback";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Form, Input, Table, Tabs, Upload, message } from "antd";
 import { UploadOutlined } from "@ant-design/icons";
+import PageBreadcrumb from "../../components/PageBreadcrumb/PageBreadcrumb";
+import useCurrentUser from "../../hooks/useCurrentUser";
+import useFetch from "../../hooks/useFetch";
+import { updateUser } from "../../api/userApi";
+import { getFeedbacksByUser } from "../../api/feedbackApi";
+import { getErrorMessage } from "../../api/client";
+import { DEFAULT_AVATAR } from "../../constants";
+import { formatDateTime } from "../../utils/format";
+import { getUploadedFile, toFormData, uploadValueFromEvent } from "../../utils/form";
 
-const columns = [
-  {
-    title: "Feedback",
-    children: [
-      {
-        title: "Content",
-        dataIndex: "feedbackContent",
-        key: "feedbackContent",
-      },
-      {
-        title: "Date",
-        dataIndex: "feedbackDate",
-        key: "feedbackDate",
-      },
-    ],
-  },
-  {
-    title: "Comment",
-    children: [
-      {
-        title: "Content",
-        dataIndex: "commentContent",
-        key: "commentContent",
-      },
-      {
-        title: "Date",
-        dataIndex: "commentDate",
-        key: "commentDate",
-      },
-    ],
-  },
+const FEEDBACK_COLUMNS = [
+  { title: "Nội dung góp ý", dataIndex: "content" },
+  { title: "Ngày gửi", dataIndex: "createdAt", width: 220, render: formatDateTime },
 ];
 
-const ActiveHistory = ({ userId }) => {
-  const [feedbacks, setFeedbacks] = useState([]);
+function FeedbackHistory({ userId }) {
+  const { data: feedbacks, loading } = useFetch(
+    async () => (userId ? getFeedbacksByUser(userId) : []),
+    [userId],
+    []
+  );
 
-  useEffect(() => {
-    const fetchFeedbacks = async () => {
-      try {
-        const data = await getFeedbacksByUserId(userId);
-        setFeedbacks(data);
-      } catch (err) {
-        // setError("Hiện chưa có phản hồi nào");
-      }
-    };
+  return (
+    <Table
+      rowKey="_id"
+      columns={FEEDBACK_COLUMNS}
+      dataSource={feedbacks}
+      loading={loading}
+      pagination={false}
+      locale={{ emptyText: "Hiện chưa có dữ liệu" }}
+    />
+  );
+}
 
-    if (userId) fetchFeedbacks();
-  }, [userId]);
-
-  if (!feedbacks.length) return <p>Hiện chưa có dữ liệu</p>;
-
-  const tableData = feedbacks.map((item, index) => ({
-    key: index,
-    feedbackContent: item.content,
-    feedbackDate: new Date(item.createdAt).toLocaleString(),
-    commentContent: item.comment?.content || "No comment",
-    commentDate: item.comment?.createdAt
-      ? new Date(item.comment.createdAt).toLocaleString()
-      : "",
-  }));
-
-  return <Table columns={columns} dataSource={tableData} pagination={false} />;
-};
-
-const PersonalInfomation = ({ userData }) => {
-  const [form] = Form.useForm();
-  const [isEdit, setIsEdit] = useState(false);
-  const [avatar, setAvatar] = useState(null); // State for avatar upload
-
-  useEffect(() => {
-    if (userData) {
-      form.setFieldsValue({
-        username: userData?.username,
-        email: userData?.email,
-        phoneNum: userData?.phoneNum,
-      });
-      setAvatar(userData?.avatar); // Set initial avatar
+// Nhập mật khẩu mới thì bắt buộc nhập mật khẩu hiện tại.
+const currentPasswordRule = ({ getFieldValue }) => ({
+  validator(_, value) {
+    if (getFieldValue("newPassword") && !value) {
+      return Promise.reject(new Error("Vui lòng nhập mật khẩu hiện tại để đổi mật khẩu!"));
     }
-  }, [userData, form]);
+    return Promise.resolve();
+  },
+});
 
-  const handleAvatarChange = (info) => {
-    const file = info.fileList[0]?.originFileObj;
-    setAvatar(file);
-    form.setFieldsValue({ image: file || undefined }); // Đồng bộ với form
+function PersonalInformation({ user, onUpdated }) {
+  const [form] = Form.useForm();
+  const [isEditing, setIsEditing] = useState(false);
+
+  // Đưa form về dữ liệu hiện tại của user (khi tải xong hoặc khi huỷ chỉnh sửa)
+  const fillForm = useCallback(() => {
+    form.resetFields();
+    if (user) {
+      form.setFieldsValue({ username: user.username, email: user.email, phoneNum: user.phoneNum });
+    }
+  }, [form, user]);
+
+  useEffect(fillForm, [fillForm]);
+
+  const cancelEdit = () => {
+    fillForm();
+    setIsEditing(false);
   };
 
-  const handleFinish = async (values) => {
-    const { currentPassword, newPassword, ...otherValues } = values;
-
-    // Prepare form data
-    const formData = new FormData();
-    formData.append("username", otherValues.username);
-    formData.append("email", otherValues.email);
-    formData.append("phoneNum", otherValues.phoneNum);
-    if (avatar instanceof File || avatar instanceof Blob) {
-      formData.append("avatar", avatar);
-    }
-    if (currentPassword && newPassword) {
-      formData.append("currentPassword", currentPassword);
-      formData.append("newPassword", newPassword);
-    }
+  const handleFinish = async ({ avatar, currentPassword, newPassword, ...profile }) => {
+    const passwordChange = newPassword ? { currentPassword, newPassword } : {};
+    const formData = toFormData({ ...profile, ...passwordChange }, { avatar: getUploadedFile(avatar) });
 
     try {
-      await UpdateUser(userData?._id, formData); // Call the API
-      message.success("Profile updated successfully!");
-      setIsEdit(false);
+      await updateUser(user._id, formData);
+      message.success("Cập nhật thông tin thành công!");
+      setIsEditing(false);
+      onUpdated();
     } catch (error) {
-      message.error(error.message || "Update failed. Please try again.");
+      message.error(getErrorMessage(error, "Cập nhật thất bại, vui lòng thử lại."));
     }
   };
 
   return (
     <Form
       form={form}
-      name="basic"
       labelCol={{ span: 8 }}
       wrapperCol={{ span: 16 }}
       style={{ maxWidth: 600 }}
       onFinish={handleFinish}
       autoComplete="off"
+      disabled={!isEditing}
     >
       <Form.Item
         name="avatar"
-        label="Avartar"
-        // rules={!isEdit ? [{ required: true, message: "Please upload an image" }] : []}
+        label="Ảnh đại diện"
+        valuePropName="fileList"
+        getValueFromEvent={uploadValueFromEvent}
       >
-        <Upload
-          listType="picture"
-          beforeUpload={() => false}
-          maxCount={1}
-          onChange={handleAvatarChange}
-        >
-          <Button icon={<UploadOutlined />} disabled={!isEdit}>
-            Upload Image
-          </Button>
+        <Upload listType="picture" beforeUpload={() => false} maxCount={1}>
+          <Button icon={<UploadOutlined />}>Chọn ảnh</Button>
         </Upload>
       </Form.Item>
       <Form.Item
-        label="Username"
+        label="Tài khoản"
         name="username"
-        rules={[{ required: true, message: "Please input your username!" }]}
+        rules={[{ required: true, message: "Vui lòng nhập tài khoản!" }]}
       >
-        <Input disabled={!isEdit} />
+        <Input />
       </Form.Item>
       <Form.Item
         label="Email"
         name="email"
-        rules={[{ required: true, message: "Please input your email!" }]}
+        rules={[{ required: true, message: "Vui lòng nhập email!" }]}
       >
-        <Input disabled={!isEdit} />
+        <Input />
       </Form.Item>
       <Form.Item
-        label="Phone number"
+        label="Số điện thoại"
         name="phoneNum"
-        rules={[{ required: true, message: "Please input your phone number!" }]}
+        rules={[{ required: true, message: "Vui lòng nhập số điện thoại!" }]}
       >
-        <Input disabled={!isEdit} />
+        <Input />
       </Form.Item>
-      {isEdit && (
+
+      {isEditing && (
         <>
-          <Form.Item
-            label="Current Password"
-            name="currentPassword"
-            rules={[
-              {
-                required: true,
-                message: "Please input your current password to update!",
-              },
-            ]}
-          >
-            <Input.Password />
+          <Form.Item label="Mật khẩu mới" name="newPassword">
+            <Input.Password placeholder="Để trống nếu không đổi" />
           </Form.Item>
           <Form.Item
-            label="New Password"
-            name="newPassword"
-            rules={[
-              {
-                required: false,
-                message: "Please input your new password!",
-              },
-            ]}
+            label="Mật khẩu hiện tại"
+            name="currentPassword"
+            dependencies={["newPassword"]}
+            rules={[currentPasswordRule]}
           >
             <Input.Password />
           </Form.Item>
         </>
       )}
-      <Form.Item>
+
+      <Form.Item wrapperCol={{ span: 24 }}>
         <div className="float-right">
-          {isEdit ? (
+          {isEditing ? (
             <div className="flex flex-row gap-2">
-              <Button onClick={() => setIsEdit(false)}>Cancel</Button>
+              <Button onClick={cancelEdit}>Huỷ</Button>
               <Button type="primary" htmlType="submit">
-                Submit
+                Lưu
               </Button>
             </div>
           ) : (
-            <Button type="primary" onClick={() => setIsEdit(true)}>
-              Edit
+            // `disabled` của Form áp dụng cho mọi nút bên trong, nên phải mở riêng nút này
+            <Button type="primary" disabled={false} onClick={() => setIsEditing(true)}>
+              Chỉnh sửa
             </Button>
           )}
         </div>
       </Form.Item>
     </Form>
   );
-};
+}
 
-const ProfileTabs = ({ userData, userId }) => {
-  const items = [
+function Profile() {
+  const { userId, user, reload } = useCurrentUser();
+
+  const tabs = [
     {
-      key: "1",
-      label: "Personal Information",
-      children: <PersonalInfomation userData={userData} />,
+      key: "info",
+      label: "Thông tin cá nhân",
+      children: <PersonalInformation user={user} onUpdated={reload} />,
     },
     {
-      key: "2",
-      label: "Active History",
-      children: <ActiveHistory userId={userId} />,
+      key: "feedback",
+      label: "Lịch sử góp ý",
+      children: <FeedbackHistory userId={userId} />,
     },
   ];
 
-  return <Tabs defaultActiveKey="1" items={items} />;
-};
-
-function Profile() {
-  const userId = localStorage.getItem("userId");
-  const [userData, setUserData] = useState([]);
-
-  useEffect(() => {
-    if (userId) {
-      const fetchUserData = async () => {
-        try {
-          const data = await GetUserById(userId);
-          setUserData(data);
-        } catch (error) {
-          console.error("Error fetching user data:", error);
-        }
-      };
-
-      fetchUserData();
-    } else {
-      console.log("No user ID found in localStorage.");
-    }
-  }, [userId]);
-
   return (
     <div className="max-w-[1240px] mx-auto mt-8">
-      <Breadcrumb
-        separator=">"
-        items={[
-          {
-            title: "Trang chủ",
-            href: "/home",
-          },
-          {
-            title: "Thông tin cá nhân",
-          },
-        ]}
-      />
+      <PageBreadcrumb items={[{ title: "Thông tin cá nhân" }]} />
       <div className="flex flex-row max-w-[1240px] mx-auto mt-8 bg-white">
         <div className="w-3/12 p-4 flex justify-center">
           <img
-            src={
-              userData?.avatar ||
-              "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSILPqTXqLj8vJ9ePsxBrkRz4k0w7IPzOCiPA&s"
-            }
+            src={user?.avatar || DEFAULT_AVATAR}
             alt="avatar"
             className="w-[160px] h-[160px] object-cover rounded-full"
           />
         </div>
         <div className="flex-1">
-          <ProfileTabs userData={userData} userId={userId} />
+          <Tabs defaultActiveKey="info" items={tabs} />
         </div>
       </div>
     </div>

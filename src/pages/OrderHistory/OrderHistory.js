@@ -1,23 +1,12 @@
-import { Breadcrumb } from "antd";
-import TableOrder from "./TableOrder";
+import PageBreadcrumb from "../../components/PageBreadcrumb/PageBreadcrumb";
+import OrderTable from "./OrderTable";
 
 function OrderHistory() {
   return (
     <div className="max-w-[1240px] mx-auto mt-8">
-      <Breadcrumb
-        separator=">"
-        items={[
-          {
-            title: "Trang chủ",
-            href: "/home",
-          },
-          {
-            title: "Lịch sử mua hàng",
-          },
-        ]}
-      />
+      <PageBreadcrumb items={[{ title: "Lịch sử mua hàng" }]} />
       <div className="max-w-[1240px] mx-auto mt-8">
-        <TableOrder />
+        <OrderTable />
       </div>
     </div>
   );

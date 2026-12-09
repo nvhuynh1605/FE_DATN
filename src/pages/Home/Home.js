@@ -1,27 +1,14 @@
-import { useState, useEffect } from "react";
 import "./index.css";
 import bg from "../../assets/images/home_bg.png";
 import BoxBanner from "./BoxBanner/BoxBanner";
 import BoxContent from "./BoxContent/BoxContent";
 import BoxProduct from "./BoxProduct/BoxProduct";
-import { GetAllCategory } from "../../api/ApiCategory";
 import TopWeek from "./TopWeek/TopWeek";
+import useFetch from "../../hooks/useFetch";
+import { getCategories } from "../../api/categoryApi";
 
 function Home() {
-  const [listCategory, setListCategory] = useState([]);
-
-  useEffect(() => {
-    const fetchCategories = async () => {
-      try {
-        const data = await GetAllCategory();
-        setListCategory(data);
-      } catch (err) {
-        console.log("Failed to fetch categories", err.message);
-      } 
-    };
-
-    fetchCategories();
-  }, []);
+  const { data: categories } = useFetch(getCategories, [], []);
 
   return (
     <div className="relative">
@@ -37,10 +24,8 @@ function Home() {
       <div className="flex flex-col justify-center">
         <BoxBanner />
         <BoxContent />
-
-        {/* Render BoxProduct for each category */}
-        {listCategory.map((category, index) => (
-          <BoxProduct key={index} dataCategory={category} />
+        {categories.map((category) => (
+          <BoxProduct key={category._id} category={category} />
         ))}
         <TopWeek />
       </div>
